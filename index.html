@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <title>Chamados - TI</title>
+    <link rel="shortcut icon" href="{{ url_for('static', filename='favicon_white_fix.png') }}" type="image/png">
+    <style>
+        body { font-family: sans-serif; margin: 0; background-color: #1a252f; overflow: hidden; color: white; }
+        .header { padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; background: #1a252f; height: 50px; }
+        .layout-principal { width: 100%; height: calc(100vh - 70px); display: flex; }
+        .dashboard-container { width: 100%; height: 100%; border: none; background: white; }
+        .btn { padding: 8px 15px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-left: 10px; background: #FFC600; color: white; }
+        #alerta { display: none; position: fixed; top: 20px; right: 20px; background: #27ae60; color: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 15px rgba(0,0,0,0.5); z-index: 10000; }
+    </style>
+</head>
+<body>
+
+    <div class="header" id="barra-topo">
+        <div><strong>Monitor Elber</strong> | Check: <span id="hora-check">--:--</span></div>
+        <div>
+            <span id="status-db">⚪ Aguardando Ativação</span>
+            <button id="btn-sistema" class="btn" onclick="iniciarSistema()">Iniciar Sistema</button>
+        </div>
+    </div>
+
+    <div id="alerta"><strong>AVISO!</strong><br><span id="msg-alerta">--</span></div>
+
+    <div class="layout-principal" id="area-util">
+        <iframe id="meuLooker" class="dashboard-container" src="https://lookerstudio.google.com/embed/reporting/77fa9b8d-77dc-46a5-b0a3-49ac64a90fcf/page/p_3boapc4szd" allowfullscreen></iframe>
+    </div>
+
+    <script>
+        let historicoStatus = {}; 
+        let primeiraCarga = true;
+        let sistemaAtivo = false;
+        const linkBase = "https://lookerstudio.google.com/embed/reporting/77fa9b8d-77dc-46a5-b0a3-49ac64a90fcf/page/p_3boapc4szd";
+        
+        // Carrega o seu arquivo de som personalizado
+        const somNotificacao = new Audio('/static/notification.mp3');
+
+        function iniciarSistema() {
+            sistemaAtivo = true;
+            const elem = document.documentElement;
+            if (elem.requestFullscreen) { elem.requestFullscreen(); }
+            document.getElementById('barra-topo').style.display = 'none';
+            document.getElementById('area-util').style.height = '100vh';
+            
+            falar("Sistema Elber iniciado.");
+            verificar();
+        }
+
+        async function falar(texto) {
+            if (!sistemaAtivo) return;
+            try {
+                // Toca o seu arquivo MP3
+                somNotificacao.currentTime = 0;
+                await somNotificacao.play();
+
+                // Aguarda 800ms (tempo do bip) para iniciar a fala
+                setTimeout(() => {
+                    const msg = new SpeechSynthesisUtterance(texto);
+                    msg.lang = 'pt-BR';
+                    window.speechSynthesis.speak(msg);
+                }, 800);
+            } catch (e) { console.error("Erro ao tocar som ou falar:", e); }
+        }
+
+        function atualizarDashboard() {
+            document.getElementById('meuLooker').src = `${linkBase}?cache=${new Date().getTime()}`;
+        }
+
+        async function verificar() {
+            try {
+                const response = await fetch('/api/ultimo-chamado');
+                const data = await response.json(); 
+                
+                const listaOS = data.chamados;
+                const totalRealAbertos = data.total_abertos;
+
+                document.getElementById('hora-check').innerText = new Date().toLocaleTimeString();
+
+                for (const os of listaOS) {
+                    const id = String(os.chave).trim();
+                    const statusLetra = String(os.status).toUpperCase().trim();
+                    const statusTraduzido = os.status_texto;
+                    const usuarioOS = os.usuario;
+
+                    if (!historicoStatus[id]) {
+                        historicoStatus[id] = statusLetra;
+                        if (!primeiraCarga && statusLetra === 'A') {
+                            await falar(`Novo chamado aberto por ${usuarioOS}`);
+                            mostrarAlerta(`Novo chamado: ${usuarioOS}`);
+                            atualizarDashboard();
+                        }
+                    } 
+                    else if (historicoStatus[id] !== statusLetra) {
+                        historicoStatus[id] = statusLetra;
+
+                        if (statusLetra === 'F') {
+                            await falar(`Ó ésse ${id} finalizado. ${totalRealAbertos} chamados abertos.`);
+                            mostrarAlerta(`OS ${id} Finalizada! ${totalRealAbertos} restantes.`);
+                            atualizarDashboard();
+                        }
+                        else if (statusLetra === 'B' || statusLetra === 'D') {
+                            await falar(`Ó ésse ${id} ${statusTraduzido}`);
+                            mostrarAlerta(`OS ${id}: ${statusTraduzido}`);
+                            atualizarDashboard();
+                        }
+                    }
+                }
+                primeiraCarga = false;
+            } catch (e) { console.error("Erro:", e); }
+        }
+
+        function mostrarAlerta(msg) {
+            document.getElementById('msg-alerta').innerText = msg;
+            document.getElementById('alerta').style.display = 'block';
+            setTimeout(() => { document.getElementById('alerta').style.display = 'none'; }, 8000);
+        }
+
+        setInterval(() => { if (sistemaAtivo) verificar(); }, 15000);
+    </script>
+</body>
+</html>
